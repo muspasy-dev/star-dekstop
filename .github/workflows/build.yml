@@ -1,5 +1,7 @@
 name: Build
 on: [push, workflow_dispatch]
+env:
+  SINGBOX_VERSION: "1.10.7"
 jobs:
   build:
     strategy:
@@ -11,6 +13,34 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
+
+      - name: Скачать ядро sing-box (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $v = $env:SINGBOX_VERSION
+          New-Item -ItemType Directory -Force bin | Out-Null
+          Invoke-WebRequest "https://github.com/SagerNet/sing-box/releases/download/v$v/sing-box-$v-windows-amd64.zip" -OutFile core.zip
+          Expand-Archive core.zip -DestinationPath core
+          $exe = Get-ChildItem core -Recurse -Filter sing-box.exe | Select-Object -First 1
+          Copy-Item $exe.FullName bin/sing-box.exe
+          Invoke-WebRequest "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile wintun.zip
+          Expand-Archive wintun.zip -DestinationPath wintun
+          $dll = Get-ChildItem wintun -Recurse -Filter wintun.dll | Where-Object { $_.FullName -match 'amd64' } | Select-Object -First 1
+          Copy-Item $dll.FullName bin/wintun.dll
+          Get-ChildItem bin
+
+      - name: Скачать ядро sing-box (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          v=$SINGBOX_VERSION
+          mkdir -p bin core
+          curl -fsSL -o core.tgz "https://github.com/SagerNet/sing-box/releases/download/v$v/sing-box-$v-darwin-arm64.tar.gz"
+          tar -xzf core.tgz -C core
+          cp "$(find core -name sing-box -type f | head -1)" bin/sing-box
+          chmod +x bin/sing-box
+          ls -la bin
+
       - run: npm install
       - run: npx electron-builder --publish never
         env:
