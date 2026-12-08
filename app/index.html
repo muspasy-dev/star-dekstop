@@ -114,6 +114,10 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 .srv>span:last-child{min-width:0}.srv b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
 #srvlist{max-height:46vh;overflow-y:auto}#groups{overflow-y:auto}
 .st{white-space:normal;word-break:break-word}
+.conn{width:100%;flex:none;padding:13px;border-radius:999px;font-size:15px}
+.conn.on{background:rgba(255,255,255,.14);color:var(--text)}.conn:disabled{opacity:.65;cursor:default}
+.errline{font-size:12px;line-height:1.4;color:#f0a0a0;text-align:center;word-break:break-word}
+.errline:empty{display:none}
 @media (max-width:720px){.side{display:none}}
 </style>
 </head>
@@ -158,6 +162,8 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
         <span class="thumb" id="thumb"></span>
         <button class="on">Off</button><button>Proxy</button><button>TUN</button>
       </div>
+      <button class="pb conn" id="conn">Подключить</button>
+      <div class="errline" id="errline"></div>
     </div>
   </main>
 </div>
@@ -228,23 +234,39 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 /* ---------- интерфейс + связь с ядром (window.vpn из preload) ---------- */
 (function(){
   const V=window.vpn||null, $=id=>document.getElementById(id);
-  let nodes=[], sel=0, curMode=0;
+  let nodes=[], sel=0, curMode=0, state='off', lastMode=1;
 
   /* переключатель Off / Proxy / TUN */
-  const segBtns=[...document.querySelectorAll('#seg button')], thumb=$('thumb'), tun=$('tun');
-  function setSeg(i){curMode=i;segBtns.forEach((x,j)=>x.classList.toggle('on',j===i));
+  const segBtns=[...document.querySelectorAll('#seg button')], thumb=$('thumb'), tun=$('tun'), conn=$('conn');
+  function setSeg(i){curMode=i;if(i>0)lastMode=i;segBtns.forEach((x,j)=>x.classList.toggle('on',j===i));
     thumb.style.transform=`translateX(${i*100}%)`;tun.setAttribute('aria-checked',i===2)}
   async function apply(i){
     if(!V)return;
     if(i===0){await V.disconnect();return}
-    await V.connect(i===2?'tun':'proxy',nodes.length?sel:undefined);
+    await V.connect(i===2?'tun':'proxy',sel);
   }
-  segBtns.forEach((b,i)=>b.onclick=()=>{setSeg(i);apply(i)});
+  function paintConn(){
+    conn.disabled=state==='connecting';
+    conn.classList.toggle('on',state==='on');
+    conn.textContent=!nodes.length?'Добавить ключ':state==='on'?'Отключить':state==='connecting'?'Подключение…':'Подключить';
+  }
+  segBtns.forEach((b,i)=>b.onclick=()=>{
+    if(i>0&&!nodes.length){setSeg(0);openPanel(true);$('key').focus();return}
+    setSeg(i);apply(i);
+  });
   tun.onclick=()=>segBtns[curMode===2?0:2].click();
+  conn.onclick=()=>{
+    if(!nodes.length){openPanel(true);$('key').focus();return}
+    if(state==='on'||state==='connecting'){setSeg(0);apply(0);return}
+    state='connecting';paintConn();setSeg(lastMode);apply(lastMode);
+  };
   if(V)V.onStatus(s=>{
-    const st=$('status');st.textContent=s.msg;
-    st.className=s.state==='on'?'on':s.state==='error'?'err':s.state==='connecting'?'busy':'';
+    state=s.state;
+    $('status').textContent=s.state==='error'?'Ошибка':s.msg;
+    $('status').className=s.state==='on'?'on':s.state==='error'?'err':s.state==='connecting'?'busy':'';
+    $('errline').textContent=s.state==='error'?s.msg:'';
     if(s.state==='off'||s.state==='error')setSeg(0);
+    paintConn();
   });
 
   /* флаги */
@@ -265,28 +287,35 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
   const guess=n=>{for(const[c,re]of GUESS)if(re.test(n))return c;return'globe'};
   const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-  /* список серверов и боковые разделы */
-  const DEMO=[['de','Germany 1'],['nl','Netherlands 1'],['pl','Poland 1'],['fr','France 1'],['fi','Finland 1'],['se','Sweden 1']];
+  /* список серверов и боковые разделы — только серверы из ключа */
   const list=$('srvlist'),srv=$('srv'),fl=$('srvflag'),nm=$('srvname'),side=$('groups');
   const ic='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h6l2 2h10v10H3z"/></svg>';
   const chev='<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>';
   const setL=o=>{list.classList.toggle('open',o);srv.setAttribute('aria-expanded',o)};
-  function items(){return nodes.length?nodes.map((n,i)=>[guess(n),n,i]):DEMO.map(([c,n],i)=>[c,n,i])}
-  function paintPill(){const it=items()[sel]||items()[0];fl.innerHTML=flag(it[0],28);nm.textContent=it[1]}
+  const items=()=>nodes.map((n,i)=>[guess(n),n,i]);
+  function paintPill(){
+    const it=items()[sel];
+    if(!it){fl.innerHTML=flag('globe',28);nm.textContent='Добавьте ключ';return}
+    fl.innerHTML=flag(it[0],28);nm.textContent=it[1];
+  }
   function render(){
     const it=items();
-    list.innerHTML=it.map(([c,n,i])=>`<button role="option" data-i="${i}">${flag(c,22)}${esc(n)}</button>`).join('');
-    const groups=nodes.length?[['Серверы',it]]:[['Aura',[it[0],it[1]]],['Basic',[it[2],it[3]]],['Plus',[it[4]]],['Premium',[it[5]]]];
-    side.innerHTML=groups.map(([t,g],gi)=>`<div class="gwrap${nodes.length?' open':''}"><button class="grp" aria-expanded="${!!nodes.length}">${ic}${t}${chev}</button><div class="sub"><div class="subin">${g.map(([c,n,i])=>`<button class="item${i===sel?' on':''}" data-i="${i}">${flag(c,20)}${esc(n)}</button>`).join('')}</div></div></div>`).join('');
-    paintPill();
+    if(!it.length){
+      list.innerHTML='<button disabled style="opacity:.6">Нет серверов — добавьте ключ</button>';
+      side.innerHTML='<div style="padding:8px 10px;font-size:13px;color:var(--muted)">Серверов нет.<br>Добавьте ключ в настройках (шестерёнка).</div>';
+    }else{
+      list.innerHTML=it.map(([c,n,i])=>`<button role="option" data-i="${i}">${flag(c,22)}${esc(n)}</button>`).join('');
+      side.innerHTML=`<div class="gwrap open"><button class="grp" aria-expanded="true">${ic}Серверы (${it.length})${chev}</button><div class="sub"><div class="subin">${it.map(([c,n,i])=>`<button class="item${i===sel?' on':''}" data-i="${i}">${flag(c,20)}${esc(n)}</button>`).join('')}</div></div></div>`;
+    }
+    paintPill();paintConn();
   }
   function pick(i){
     sel=i;paintPill();setL(false);
     side.querySelectorAll('.item').forEach(x=>x.classList.toggle('on',+x.dataset.i===i));
-    if(V&&nodes.length){V.select(i);if(curMode!==0)apply(curMode)}
+    if(V){V.select(i);if(curMode!==0){state='connecting';paintConn();apply(curMode)}}
   }
-  srv.onclick=e=>{e.stopPropagation();$('menu').classList.remove('open');setL(!list.classList.contains('open'))};
-  list.onclick=e=>{const b=e.target.closest('button');if(b)pick(+b.dataset.i)};
+  srv.onclick=e=>{e.stopPropagation();if(!nodes.length){openPanel(true);return}$('menu').classList.remove('open');setL(!list.classList.contains('open'))};
+  list.onclick=e=>{const b=e.target.closest('button');if(b&&b.dataset.i!==undefined)pick(+b.dataset.i)};
   document.addEventListener('click',e=>{if(!list.contains(e.target))setL(false)});
   document.addEventListener('keydown',e=>{if(e.key==='Escape')setL(false)});
   $('more').addEventListener('click',()=>setL(false));
@@ -298,10 +327,10 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 
   /* настройки */
   const cog=$('cog'),pan=$('panel'),key=$('key'),st=$('keyst');
-  const open=o=>{pan.classList.toggle('open',o);cog.setAttribute('aria-expanded',o)};
-  cog.onclick=e=>{e.stopPropagation();open(!pan.classList.contains('open'))};
-  document.addEventListener('click',e=>{if(!pan.contains(e.target))open(false)});
-  document.addEventListener('keydown',e=>{if(e.key==='Escape')open(false)});
+  function openPanel(o){pan.classList.toggle('open',o);cog.setAttribute('aria-expanded',o)}
+  cog.onclick=e=>{e.stopPropagation();openPanel(!pan.classList.contains('open'))};
+  document.addEventListener('click',e=>{if(!pan.contains(e.target)&&e.target!==conn&&!conn.contains(e.target)&&!segBtns.includes(e.target))openPanel(false)});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')openPanel(false)});
   function applyState(s,note){
     nodes=s.nodes||[];sel=Math.min(s.selected||0,Math.max(nodes.length-1,0));render();
     st.textContent=s.hasKey?`Ключ сохранён: ${s.masked}. Серверов: ${nodes.length}${note?'. '+note:''}`:'Ключ не задан';
@@ -310,10 +339,11 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
     const v=key.value.trim();
     if(!v){st.textContent='Сначала вставьте ссылку или адрес подписки';return}
     if(!V){st.textContent='Работает только в приложении';return}
-    st.textContent='Проверяю ключ…';setSeg(0);
+    st.textContent='Загружаю серверы…';setSeg(0);
     const r=await V.setKey(v);
     if(!r.ok){st.textContent=r.error;return}
     key.value='';applyState(r.state,r.note);
+    $('status').textContent='Серверов: '+nodes.length+'. Нажмите «Подключить»';
   };
   const clear=async()=>{key.value='';setSeg(0);if(V){const r=await V.clearKey();applyState(r.state)}else st.textContent='Ключ не задан'};
   $('keyclear').onclick=clear;$('logout').onclick=clear;
