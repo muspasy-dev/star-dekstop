@@ -111,10 +111,10 @@ async function connect(mode, idx) {
 ipcMain.handle('vpn:state', () => publicState());
 ipcMain.handle('vpn:setKey', async (_, text) => {
   try {
-    const { nodes, skipped } = await loadNodes(String(text || ''));
+    const { nodes, skipped, diag } = await loadNodes(String(text || ''));
     if (!nodes.length) {
-      const why = skipped.length ? ' (' + skipped[0] + ')' : '';
-      throw new Error('Не удалось распознать ключ' + why + '. Нужна ссылка vless/vmess/trojan/ss/hysteria2 или адрес подписки');
+      const why = diag ? ' Ответ сервера: ' + diag : (skipped.length ? ' (' + skipped[0] + ')' : '');
+      throw new Error('Не удалось получить серверы из ключа.' + why);
     }
     await disconnect(false);
     store = { key: String(text).trim(), nodes, selected: 0 };
