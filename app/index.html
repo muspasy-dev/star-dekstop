@@ -109,6 +109,11 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 .pb.ghost{background:rgba(255,255,255,.07);color:var(--text);font-weight:500}
 .pb.ghost:hover{background:rgba(255,255,255,.14)}
 .pb.wide{width:100%}
+
+#status.on{color:#9fe3a8}#status.err{color:#f0a0a0}#status.busy{color:#e8d9a8}
+.srv>span:last-child{min-width:0}.srv b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+#srvlist{max-height:46vh;overflow-y:auto}#groups{overflow-y:auto}
+.st{white-space:normal;word-break:break-word}
 @media (max-width:720px){.side{display:none}}
 </style>
 </head>
@@ -136,7 +141,7 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
         <button class="sw" id="tun" role="switch" aria-checked="false" aria-label="Туннель TUN"></button></div>
       <div class="sec">Управление аккаунтом</div>
       <label class="lbl" for="key">Ключ подключения</label>
-      <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Вставьте ключ">
+      <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Ссылка vless:// … или адрес подписки">
       <div class="st" id="keyst"></div>
       <div class="btns"><button class="pb" id="keysave">Сохранить</button><button class="pb ghost" id="keyclear">Удалить ключ</button></div>
       <button class="pb ghost wide" id="logout">Выйти из аккаунта</button>
@@ -144,7 +149,7 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
 
     <div class="dock">
       <div class="pill">
-        <button class="srv" id="srv" aria-haspopup="listbox"><span id="srvflag"></span><span><b id="srvname">Germany 1</b><small>Отключено</small></span></button>
+        <button class="srv" id="srv" aria-haspopup="listbox"><span id="srvflag"></span><span><b id="srvname">Germany 1</b><small id="status">Отключено</small></span></button>
         <button class="more" id="more" aria-label="Меню" aria-expanded="false">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
         </button>
@@ -202,15 +207,6 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
   init();requestAnimationFrame(frame);
 })();
 
-/* ---------- переключатель Off / Proxy / TUN ---------- */
-(function(){
-  const btns=[...document.querySelectorAll('#seg button')],thumb=document.getElementById('thumb');
-  btns.forEach((b,i)=>b.onclick=()=>{
-    btns.forEach(x=>x.classList.toggle('on',x===b));
-    thumb.style.transform=`translateX(${i*100}%)`;
-  });
-})();
-
 /* ---------- всплывающее меню ---------- */
 (function(){
   const I={
@@ -229,8 +225,29 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
   document.addEventListener('click',e=>{if(!menu.contains(e.target))set(false)});
   document.addEventListener('keydown',e=>{if(e.key==='Escape')set(false)});
 })();
-/* ---------- круглые флаги и выбор сервера ---------- */
+/* ---------- интерфейс + связь с ядром (window.vpn из preload) ---------- */
 (function(){
+  const V=window.vpn||null, $=id=>document.getElementById(id);
+  let nodes=[], sel=0, curMode=0;
+
+  /* переключатель Off / Proxy / TUN */
+  const segBtns=[...document.querySelectorAll('#seg button')], thumb=$('thumb'), tun=$('tun');
+  function setSeg(i){curMode=i;segBtns.forEach((x,j)=>x.classList.toggle('on',j===i));
+    thumb.style.transform=`translateX(${i*100}%)`;tun.setAttribute('aria-checked',i===2)}
+  async function apply(i){
+    if(!V)return;
+    if(i===0){await V.disconnect();return}
+    await V.connect(i===2?'tun':'proxy',nodes.length?sel:undefined);
+  }
+  segBtns.forEach((b,i)=>b.onclick=()=>{setSeg(i);apply(i)});
+  tun.onclick=()=>segBtns[curMode===2?0:2].click();
+  if(V)V.onStatus(s=>{
+    const st=$('status');st.textContent=s.msg;
+    st.className=s.state==='on'?'on':s.state==='error'?'err':s.state==='connecting'?'busy':'';
+    if(s.state==='off'||s.state==='error')setSeg(0);
+  });
+
+  /* флаги */
   const R=(x,y,w,h,c)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`;
   const FL={
     de:R(0,0,24,8,'#111')+R(0,8,24,8,'#d90000')+R(0,16,24,8,'#ffce00'),
@@ -238,58 +255,71 @@ html{scroll-padding-top:env(safe-area-inset-top,0px)}
     pl:R(0,0,24,12,'#fff')+R(0,12,24,12,'#dc143c'),
     fr:R(0,0,8,24,'#0055a4')+R(8,0,8,24,'#fff')+R(16,0,8,24,'#ef4135'),
     fi:R(0,0,24,24,'#fff')+R(6,0,5,24,'#003580')+R(0,9.5,24,5,'#003580'),
-    se:R(0,0,24,24,'#006aa7')+R(7,0,4,24,'#fecc00')+R(0,10,24,4,'#fecc00')
+    se:R(0,0,24,24,'#006aa7')+R(7,0,4,24,'#fecc00')+R(0,10,24,4,'#fecc00'),
+    globe:'<rect width="24" height="24" fill="#262a33"/><circle cx="12" cy="12" r="7.5" fill="none" stroke="#8d8884" stroke-width="1.3"/><path d="M4.5 12h15M12 4.5c3 3 3 12 0 15M12 4.5c-3 3-3 12 0 15" fill="none" stroke="#8d8884" stroke-width="1.3"/>'
   };
-  const flag=(c,s)=>`<svg class="fl" width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true">${FL[c]}</svg>`;
-  const SV=[['de','Germany 1'],['nl','Netherlands 1'],['pl','Poland 1'],['fr','France 1'],['fi','Finland 1'],['se','Sweden 1']];
-  const list=document.getElementById('srvlist'),srv=document.getElementById('srv');
-  const fl=document.getElementById('srvflag'),nm=document.getElementById('srvname');
-  fl.innerHTML=flag('de',28);
-  list.innerHTML=SV.map(([c,n])=>`<button role="option" data-c="${c}" data-n="${n}">${flag(c,22)}${n}</button>`).join('');
-  const set=o=>{list.classList.toggle('open',o);srv.setAttribute('aria-expanded',o)};
-  srv.onclick=e=>{e.stopPropagation();document.getElementById('menu').classList.remove('open');set(!list.classList.contains('open'))};
-  list.onclick=e=>{const b=e.target.closest('button');if(!b)return;fl.innerHTML=flag(b.dataset.c,28);nm.textContent=b.dataset.n;set(false)};
-  document.addEventListener('click',e=>{if(!list.contains(e.target))set(false)});
-  document.addEventListener('keydown',e=>{if(e.key==='Escape')set(false)});
-  document.getElementById('more').addEventListener('click',()=>set(false));
+  const flag=(c,s)=>`<svg class="fl" width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true">${FL[c]||FL.globe}</svg>`;
+  const GUESS=[['de',/germany|german|герман|\bde\b|frankfurt|berlin|🇩🇪/i],['nl',/netherlands|нидерланд|holland|\bnl\b|amsterdam|🇳🇱/i],
+    ['pl',/poland|польш|\bpl\b|warsaw|🇵🇱/i],['fr',/france|франц|\bfr\b|paris|🇫🇷/i],
+    ['fi',/finland|финлянд|\bfi\b|helsinki|🇫🇮/i],['se',/sweden|швеци|\bse\b|stockholm|🇸🇪/i]];
+  const guess=n=>{for(const[c,re]of GUESS)if(re.test(n))return c;return'globe'};
+  const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-  // разделы слева: по клику раскрываются вниз
-  const GR=[['Aura',['de','nl']],['Basic',['pl','fr']],['Plus',['fi']],['Premium',['se']]];
-  const NAME=Object.fromEntries(SV);
+  /* список серверов и боковые разделы */
+  const DEMO=[['de','Germany 1'],['nl','Netherlands 1'],['pl','Poland 1'],['fr','France 1'],['fi','Finland 1'],['se','Sweden 1']];
+  const list=$('srvlist'),srv=$('srv'),fl=$('srvflag'),nm=$('srvname'),side=$('groups');
   const ic='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h6l2 2h10v10H3z"/></svg>';
   const chev='<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>';
-  const side=document.getElementById('groups');
-  side.innerHTML=GR.map(([t,cs])=>`<div class="gwrap"><button class="grp" aria-expanded="false">${ic}${t}${chev}</button><div class="sub"><div class="subin">${cs.map(c=>`<button class="item" data-c="${c}">${flag(c,20)}${NAME[c]}</button>`).join('')}</div></div></div>`).join('');
+  const setL=o=>{list.classList.toggle('open',o);srv.setAttribute('aria-expanded',o)};
+  function items(){return nodes.length?nodes.map((n,i)=>[guess(n),n,i]):DEMO.map(([c,n],i)=>[c,n,i])}
+  function paintPill(){const it=items()[sel]||items()[0];fl.innerHTML=flag(it[0],28);nm.textContent=it[1]}
+  function render(){
+    const it=items();
+    list.innerHTML=it.map(([c,n,i])=>`<button role="option" data-i="${i}">${flag(c,22)}${esc(n)}</button>`).join('');
+    const groups=nodes.length?[['Серверы',it]]:[['Aura',[it[0],it[1]]],['Basic',[it[2],it[3]]],['Plus',[it[4]]],['Premium',[it[5]]]];
+    side.innerHTML=groups.map(([t,g],gi)=>`<div class="gwrap${nodes.length?' open':''}"><button class="grp" aria-expanded="${!!nodes.length}">${ic}${t}${chev}</button><div class="sub"><div class="subin">${g.map(([c,n,i])=>`<button class="item${i===sel?' on':''}" data-i="${i}">${flag(c,20)}${esc(n)}</button>`).join('')}</div></div></div>`).join('');
+    paintPill();
+  }
+  function pick(i){
+    sel=i;paintPill();setL(false);
+    side.querySelectorAll('.item').forEach(x=>x.classList.toggle('on',+x.dataset.i===i));
+    if(V&&nodes.length){V.select(i);if(curMode!==0)apply(curMode)}
+  }
+  srv.onclick=e=>{e.stopPropagation();$('menu').classList.remove('open');setL(!list.classList.contains('open'))};
+  list.onclick=e=>{const b=e.target.closest('button');if(b)pick(+b.dataset.i)};
+  document.addEventListener('click',e=>{if(!list.contains(e.target))setL(false)});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')setL(false)});
+  $('more').addEventListener('click',()=>setL(false));
   side.onclick=e=>{
     const g=e.target.closest('.grp');
     if(g){const w=g.parentNode,o=!w.classList.contains('open');w.classList.toggle('open',o);g.setAttribute('aria-expanded',o);return}
-    const it=e.target.closest('.item');
-    if(it){fl.innerHTML=flag(it.dataset.c,28);nm.textContent=NAME[it.dataset.c];
-      side.querySelectorAll('.item').forEach(x=>x.classList.toggle('on',x===it))}
+    const it=e.target.closest('.item');if(it)pick(+it.dataset.i);
   };
-})();
-/* ---------- настройки ---------- */
-(function(){
-  const $=id=>document.getElementById(id);
-  const cog=$('cog'),pan=$('panel'),tun=$('tun'),key=$('key'),st=$('keyst');
-  const K='vpn_key';
-  const get=()=>{try{return localStorage.getItem(K)||''}catch(e){return ''}};
-  const put=v=>{try{v?localStorage.setItem(K,v):localStorage.removeItem(K);return true}catch(e){return false}};
-  const show=(msg)=>{const v=get();st.textContent=msg||(v?'Ключ сохранён: ••••'+v.slice(-4):'Ключ не задан')};
+
+  /* настройки */
+  const cog=$('cog'),pan=$('panel'),key=$('key'),st=$('keyst');
   const open=o=>{pan.classList.toggle('open',o);cog.setAttribute('aria-expanded',o)};
   cog.onclick=e=>{e.stopPropagation();open(!pan.classList.contains('open'))};
   document.addEventListener('click',e=>{if(!pan.contains(e.target))open(false)});
   document.addEventListener('keydown',e=>{if(e.key==='Escape')open(false)});
-  // туннель = режим TUN в главном переключателе
-  const seg=[...document.querySelectorAll('#seg button')];
-  tun.onclick=()=>seg[tun.getAttribute('aria-checked')==='true'?0:2].click();
-  seg.forEach((b,i)=>b.addEventListener('click',()=>tun.setAttribute('aria-checked',i===2)));
-  // ключ хранится только в этом браузере
-  $('keysave').onclick=()=>{const v=key.value.trim();if(!v){show('Сначала вставьте ключ');return}
-    key.value='';show(put(v)?null:'Не удалось сохранить в браузере')};
-  const clear=()=>{put('');key.value='';show()};
+  function applyState(s,note){
+    nodes=s.nodes||[];sel=Math.min(s.selected||0,Math.max(nodes.length-1,0));render();
+    st.textContent=s.hasKey?`Ключ сохранён: ${s.masked}. Серверов: ${nodes.length}${note?'. '+note:''}`:'Ключ не задан';
+  }
+  $('keysave').onclick=async()=>{
+    const v=key.value.trim();
+    if(!v){st.textContent='Сначала вставьте ссылку или адрес подписки';return}
+    if(!V){st.textContent='Работает только в приложении';return}
+    st.textContent='Проверяю ключ…';setSeg(0);
+    const r=await V.setKey(v);
+    if(!r.ok){st.textContent=r.error;return}
+    key.value='';applyState(r.state,r.note);
+  };
+  const clear=async()=>{key.value='';setSeg(0);if(V){const r=await V.clearKey();applyState(r.state)}else st.textContent='Ключ не задан'};
   $('keyclear').onclick=clear;$('logout').onclick=clear;
-  show();
+
+  render();
+  if(V)V.state().then(s=>applyState(s));else st.textContent='Ключ не задан';
 })();
 </script>
 </body>
